@@ -1011,11 +1011,14 @@
   <!-- Área exclusiva para impressão -->
   <div id="printArea"></div>
 
+  <!-- Trilha sonora exclusiva (HTML5 Audio) -->
+  <audio id="bgMusic" src="trilha-milhao.mp3" loop preload="auto"></audio>
+
   <!-- Modal Configurações de Voz -->
   <div id="modalSettings" class="modal-backdrop no-print">
     <div class="modal-panel">
       <div class="modal-head">
-        <h3>⚙️ Configurações de Voz</h3>
+        <h3>⚙️ Configurações de Voz e Áudio</h3>
         <button class="modal-close" data-close="modalSettings">×</button>
       </div>
       <div class="form-group">
@@ -1025,6 +1028,9 @@
       <div class="form-group">
         <label for="voiceRate">Velocidade da fala: <span id="voiceRateLabel">1.0x</span></label>
         <input id="voiceRate" type="range" min="0.7" max="1.4" step="0.05" value="1.0" />
+      </div>
+      <div id="musicStatusBox" style="background:#fef3c7; border:1.5px solid #f59e0b; border-radius:10px; padding:8px 10px; font-size:0.78rem; color:#78350f; margin-bottom:12px;">
+        🎵 Trilha: carregando <strong>trilha-milhao.mp3</strong>...
       </div>
       <div class="modal-btn-row">
         <button id="btnTestVoice" class="m-btn m-btn-green">🔊 Testar Voz</button>
@@ -1419,119 +1425,119 @@
           silent.lang = 'pt-BR';
           silent.volume = 0;
           silent.rate = 1;
-          window._currentUtterance = silent;
-          window.speechSynthesis.speak(silent);
-          speechUnlocked = true;
-        } catch (_) {}
-      }
+      // ===== 4. MOTOR DE MÚSICA EXCLUSIVO (trilha-milhao.mp3) =====
+      const bgMusicEl = document.getElementById('bgMusic');
+      const musicStatusBox = document.getElementById('musicStatusBox');
 
-      function speakText(text) {
-        if (!state.voiceEnabled) return;
-        if (!('speechSynthesis' in window)) {
-          els.callText.textContent = text + ' (Voz não suportada neste navegador)';
-          return;
-        }
+      const musicEngine = {
+        audio: bgMusicEl,
+        startedOnce: false,
+        isDucked: false,
+        fadeTimer: null,
+        hasError: false,
 
-        try {
-          const synth = window.speechSynthesis;
-          synth.resume();
-          if (synth.speaking || synth.pending) {
-            synth.cancel();
+        setStatus(msg, isError = false) {
+          if (!musicStatusBox) return;
+          musicStatusBox.innerHTML = msg;
+          musicStatusBox.style.background = isError ? '#fee2e2' : '#fef3c7';
+          musicStatusBox.style.borderColor = isError ? '#dc2626' : '#f59e0b';
+          musicStatusBox.style.color = isError ? '#991b1b' : '#78350f';
+        },
+
+        applyVolumeSmooth(targetVol) {
+          if (!this.audio) return;
+          const clamped = Math.max(0, Math.min(1, targetVol));
+          if (this.fadeTimer) clearInterval(this.fadeTimer);
+          const steps = 6;
+          const stepTime = 25;
+          const startVol = this.audio.volume;
+          const diff = clamped - startVol;
+          let current = 0;
+
+          if (Math.abs(diff) < 0.01) {
+            this.audio.volume = clamped;
+            return;
           }
 
-          const utter = new SpeechSynthesisUtterance(text);
-          utter.lang = 'pt-BR';
-          utter.rate = state.voiceRate || 1.0;
-          utter.pitch = 1.0;
-          utter.volume = 1.0;
+          this.fadeTimer = setInterval(() => {
+            current++;
+            const next = startVol + (diff * (current / steps));
+            this.audio.volume = Math.max(0, Math.min(1, next));
+            if (current >= steps) {
+              clearInterval(this.fadeTimer);
+              this.fadeTimer = null;
+              this.audio.volume = clamped;
+            }
+          }, stepTime);
+        },
 
-          if (state.selectedVoiceURI && availableVoices.length) {
-            const v = availableVoices.find(item => item.voiceURI === state.selectedVoiceURI);
-            if (v) utter.voice = v;
+        setVolume(val) {
+          state.musicVolume = Math.max(0, Math.min(1, Number(val)));
+          const target = state.musicEnabled
+            ? (this.isDucked ? state.musicVolume * 0.2 : state.musicVolume)
+            : 0;
+          this.applyVolumeSmooth(target);
+        },
+
+        duck(active) {
+          this.isDucked = active;
+          if (!state.musicEnabled) return;
+          const target = active ? state.musicVolume * 0.2 : state.musicVolume;
+          this.applyVolumeSmooth(target);
+        },
+
+        start() {
+          if (!this.audio) return;
+          this.startedOnce = true;
+          this.audio.volume = this.isDucked ? state.musicVolume * 0.2 : state.musicVolume;
+          const playPromise = this.audio.play();
+          if (playPromise && typeof playPromise.then === 'function') {
+            playPromise
+              .then(() => {
+                this.hasError = false;
+                this.setStatus('🎵 Trilha ativa: <strong>trilha-milhao.mp3</strong>', false);
+              })
+              .catch(() => {
+                this.hasError = true;
+                this.setStatus(
+                  '⚠️ Coloque o arquivo <strong>trilha-milhao.mp3</strong> na mesma pasta do <strong>index.html</strong> (ou toque na tela para liberar o áudio).',
+                  true
+                );
+                console.warn('Não foi possível reproduzir trilha-milhao.mp3. Verifique se o arquivo está na mesma pasta do HTML.');
+              });
           }
+        },
 
-          // Proteção contra garbage collection no Chrome mobile
-          window._currentUtterance = utter;
-          speechUnlocked = true;
+        stop() {
+          if (!this.audio) return;
+          if (this.fadeTimer) {
+            clearInterval(this.fadeTimer);
+            this.fadeTimer = null;
+          }
+          this.audio.pause();
+        },
 
-          utter.onstart = () => musicEngine.duck(true);
-          utter.onend = () => {
-            musicEngine.duck(false);
-            if (window._currentUtterance === utter) window._currentUtterance = null;
-          };
-          utter.onerror = () => {
-            musicEngine.duck(false);
-            if (window._currentUtterance === utter) window._currentUtterance = null;
-          };
-
-          synth.speak(utter);
-        } catch (_) {
-          musicEngine.duck(false);
+        playFanfare() {
+          // Mantém a comemoração apenas com confetes e a própria trilha, sem sintetizador
+          if (state.musicEnabled && this.audio && this.audio.paused) {
+            this.start();
+          }
         }
-      }
-
-      function speakBall(num) {
-        const meta = getLetterMeta(num);
-        const cantada = CANTADAS[num] || '';
-        const text = `Letra ${meta.letter}, número ${num}. ${cantada}`;
-        speakText(text);
-      }
-
-      // ===== 6. RENDERIZAÇÃO DO PAINEL E UI =====
-      const els = {
-        ballCounter: document.getElementById('ballCounter'),
-        remainingCount: document.getElementById('remainingCount'),
-        ballWrap: document.getElementById('ballWrap'),
-        ballRing: document.getElementById('ballRing'),
-        ballLetter: document.getElementById('ballLetter'),
-        ballNumber: document.getElementById('ballNumber'),
-        callText: document.getElementById('callText'),
-        recentHistory: document.getElementById('recentHistory'),
-        btnNextBall: document.getElementById('btnNextBall'),
-        btnToggleVoice: document.getElementById('btnToggleVoice'),
-        btnToggleMusic: document.getElementById('btnToggleMusic'),
-        musicVolumeHeader: document.getElementById('musicVolumeHeader'),
-        musicVolLabel: document.getElementById('musicVolLabel'),
-        patternSelect: document.getElementById('patternSelect'),
-        patternGrid: document.getElementById('patternGrid'),
-        patternDesc: document.getElementById('patternDesc')
       };
 
-      function initPool() {
-        state.drawn = [];
-        state.drawnSet.clear();
-        state.remaining = [];
-        for (let i = 1; i <= 75; i++) state.remaining.push(i);
-        state.lastBall = null;
-      }
-
-      function renderBoard() {
-        const cols = { B: [], I: [], N: [], G: [], O: [] };
-        for (let n = 1; n <= 75; n++) {
-          const meta = getLetterMeta(n);
-          cols[meta.letter].push(n);
-        }
-        ['B', 'I', 'N', 'G', 'O'].forEach(letter => {
-          const container = document.getElementById(`col-${letter}`);
-          container.innerHTML = '';
-          cols[letter].forEach(n => {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'board-ball';
-            if (state.drawnSet.has(n)) {
-              btn.classList.add(`drawn-${letter}`);
-            }
-            if (state.lastBall === n) {
-              btn.classList.add('last-drawn');
-            }
-            btn.textContent = n;
-            btn.addEventListener('click', () => {
-              unlockAudio();
-              updateCurrentDisplay(n, false);
-              speakBall(n);
-            });
-            container.appendChild(btn);
-          });
+      if (bgMusicEl) {
+        bgMusicEl.addEventListener('error', () => {
+          musicEngine.hasError = true;
+          musicEngine.setStatus(
+            '⚠️ Coloque o arquivo <strong>trilha-milhao.mp3</strong> na mesma pasta do <strong>index.html</strong>.',
+            true
+          );
+          console.warn('Arquivo trilha-milhao.mp3 não encontrado na mesma pasta do index.html.');
+        });
+        bgMusicEl.addEventListener('canplay', () => {
+          if (!musicEngine.hasError) {
+            musicEngine.setStatus('🎵 Pronto: <strong>trilha-milhao.mp3</strong> carregado.', false);
+          }
         });
       }
 
@@ -1771,8 +1777,8 @@
       function unlockAudio() {
         if (!musicEngine.startedOnce && state.musicEnabled) {
           musicEngine.start();
-        } else if (musicEngine.ctx && musicEngine.ctx.state === 'suspended') {
-          musicEngine.ctx.resume().catch(() => {});
+        } else if (state.musicEnabled && musicEngine.audio && musicEngine.audio.paused) {
+          musicEngine.start();
         }
       }
 
