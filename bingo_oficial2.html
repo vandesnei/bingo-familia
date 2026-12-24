@@ -1265,166 +1265,25 @@
         lastBall: null
       };
 
-      // ===== 4. MOTOR DE MÚSICA ESTILO PROGRAMA DE AUDITÓRIO (WEB AUDIO API) =====
-      const musicEngine = {
-        ctx: null,
-        masterGain: null,
-        isPlaying: false,
-        startedOnce: false,
-        timer: null,
-        step: 0,
-        isDucked: false,
-
-        ensureContext() {
-          if (!this.ctx) {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!AudioCtx) return false;
-            this.ctx = new AudioCtx();
-            this.masterGain = this.ctx.createGain();
-            this.masterGain.gain.value = state.musicEnabled ? state.musicVolume : 0;
-            this.masterGain.connect(this.ctx.destination);
-          }
-          if (this.ctx.state === 'suspended') {
-            this.ctx.resume().catch(() => {});
-          }
-          return true;
-        },
-
-        setVolume(val) {
-          state.musicVolume = Math.max(0, Math.min(1, Number(val)));
-          if (!this.masterGain || !this.ctx) return;
-          const target = state.musicEnabled
-            ? (this.isDucked ? state.musicVolume * 0.18 : state.musicVolume)
-            : 0;
-          const now = this.ctx.currentTime;
-          this.masterGain.gain.cancelScheduledValues(now);
-          this.masterGain.gain.setTargetAtTime(target, now, 0.08);
-        },
-
-        duck(active) {
-          this.isDucked = active;
-          this.setVolume(state.musicVolume);
-        },
-
-        playTone(freq, duration, type, gainVal, delay = 0) {
-          if (!this.ctx || !this.masterGain) return;
-          const t = this.ctx.currentTime + delay;
-          const osc = this.ctx.createOscillator();
-          const g = this.ctx.createGain();
-          osc.type = type;
-          osc.frequency.setValueAtTime(freq, t);
-          g.gain.setValueAtTime(0.0001, t);
-          g.gain.exponentialRampToValueAtTime(gainVal, t + 0.015);
-          g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
-          osc.connect(g);
-          g.connect(this.masterGain);
-          osc.start(t);
-          osc.stop(t + duration + 0.02);
-        },
-
-        tick() {
-          if (!this.isPlaying || !state.musicEnabled || !this.ctx) return;
-          const s = this.step % 16;
-          // Linha de baixo pulsante estilo auditório/suspense animado
-          const bassNotes = [130.81, 130.81, 146.83, 130.81, 164.81, 146.83, 130.81, 123.47];
-          if (s % 2 === 0) {
-            const bFreq = bassNotes[(s / 2) % bassNotes.length];
-            this.playTone(bFreq, 0.19, 'triangle', 0.24);
-          }
-          // Pulso rítmico agudo de relógio/show
-          if (s % 4 === 0) {
-            this.playTone(523.25, 0.09, 'square', 0.045);
-          } else if (s % 4 === 2) {
-            this.playTone(659.25, 0.07, 'sine', 0.055);
-          }
-          // Arpejo festivo a cada compasso
-          if (s === 0) this.playTone(392.0, 0.18, 'sawtooth', 0.04);
-          if (s === 6) this.playTone(440.0, 0.15, 'triangle', 0.07);
-          if (s === 12) this.playTone(493.88, 0.18, 'triangle', 0.07);
-          if (s === 14) this.playTone(587.33, 0.16, 'triangle', 0.07);
-          this.step++;
-        },
-
-        start() {
-          if (!this.ensureContext()) return;
-          this.startedOnce = true;
-          this.isPlaying = true;
-          this.setVolume(state.musicVolume);
-          if (this.timer) clearInterval(this.timer);
-          this.timer = setInterval(() => this.tick(), 230);
-        },
-
-        stop() {
-          this.isPlaying = false;
-          if (this.timer) {
-            clearInterval(this.timer);
-            this.timer = null;
-          }
-          this.setVolume(0);
-        },
-
-        playFanfare() {
-          if (!this.ensureContext()) return;
-          const notes = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];
-          const times = [0, 0.11, 0.22, 0.34, 0.50, 0.62];
-          notes.forEach((f, idx) => {
-            this.playTone(f, 0.28, 'triangle', 0.28, times[idx]);
-            this.playTone(f / 2, 0.28, 'sawtooth', 0.08, times[idx]);
-          });
-        }
+      const els = {
+        btnToggleMusic: document.getElementById('btnToggleMusic'),
+        musicVolumeHeader: document.getElementById('musicVolumeHeader'),
+        musicVolLabel: document.getElementById('musicVolLabel'),
+        ballCounter: document.getElementById('ballCounter'),
+        btnToggleVoice: document.getElementById('btnToggleVoice'),
+        ballWrap: document.getElementById('ballWrap'),
+        ballRing: document.getElementById('ballRing'),
+        ballLetter: document.getElementById('ballLetter'),
+        ballNumber: document.getElementById('ballNumber'),
+        callText: document.getElementById('callText'),
+        remainingCount: document.getElementById('remainingCount'),
+        recentHistory: document.getElementById('recentHistory'),
+        btnNextBall: document.getElementById('btnNextBall'),
+        patternSelect: document.getElementById('patternSelect'),
+        patternGrid: document.getElementById('patternGrid'),
+        patternDesc: document.getElementById('patternDesc')
       };
 
-      // ===== 5. VOZ (WEB SPEECH API) =====
-      const voiceSelect = document.getElementById('voiceSelect');
-      let availableVoices = [];
-      let speechUnlocked = false;
-      window._currentUtterance = null;
-
-      function loadVoices() {
-        if (!('speechSynthesis' in window)) {
-          voiceSelect.innerHTML = '<option value="">Voz não suportada neste navegador</option>';
-          return;
-        }
-        availableVoices = window.speechSynthesis.getVoices() || [];
-        const ptVoices = availableVoices.filter(v => v.lang && v.lang.toLowerCase().startsWith('pt'));
-        const list = ptVoices.length ? ptVoices : availableVoices;
-        voiceSelect.innerHTML = '';
-
-        const defaultOpt = document.createElement('option');
-        defaultOpt.value = '';
-        defaultOpt.textContent = 'Padrão do sistema (pt-BR)';
-        voiceSelect.appendChild(defaultOpt);
-
-        list.forEach(v => {
-          const opt = document.createElement('option');
-          opt.value = v.voiceURI;
-          opt.textContent = `${v.name} (${v.lang})`;
-          voiceSelect.appendChild(opt);
-        });
-
-        if (!state.selectedVoiceURI && ptVoices.length) {
-          const brVoice = ptVoices.find(v => v.lang.toLowerCase() === 'pt-br') || ptVoices[0];
-          state.selectedVoiceURI = brVoice.voiceURI;
-        }
-        voiceSelect.value = state.selectedVoiceURI || '';
-      }
-
-      if ('speechSynthesis' in window) {
-        loadVoices();
-        window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
-      }
-
-      // Desbloqueio síncrono do speechSynthesis dentro do gesto do usuário (iOS/Android)
-      function unlockSpeech() {
-        if (!('speechSynthesis' in window) || speechUnlocked) return;
-        try {
-          if (window.speechSynthesis.paused) {
-            window.speechSynthesis.resume();
-          }
-          const silent = new SpeechSynthesisUtterance(' ');
-          silent.lang = 'pt-BR';
-          silent.volume = 0;
-          silent.rate = 1;
       // ===== 4. MOTOR DE MÚSICA EXCLUSIVO (trilha-milhao.mp3) =====
       const bgMusicEl = document.getElementById('bgMusic');
       const musicStatusBox = document.getElementById('musicStatusBox');
@@ -1518,7 +1377,6 @@
         },
 
         playFanfare() {
-          // Mantém a comemoração apenas com confetes e a própria trilha, sem sintetizador
           if (state.musicEnabled && this.audio && this.audio.paused) {
             this.start();
           }
@@ -1539,6 +1397,142 @@
             musicEngine.setStatus('🎵 Pronto: <strong>trilha-milhao.mp3</strong> carregado.', false);
           }
         });
+      }
+
+      // ===== 5. VOZ (WEB SPEECH API) =====
+      const voiceSelect = document.getElementById('voiceSelect');
+      let availableVoices = [];
+      let speechUnlocked = false;
+      window._currentUtterance = null;
+
+      function loadVoices() {
+        if (!('speechSynthesis' in window)) {
+          voiceSelect.innerHTML = '<option value="">Voz não suportada neste navegador</option>';
+          return;
+        }
+        availableVoices = window.speechSynthesis.getVoices() || [];
+        const ptVoices = availableVoices.filter(v => v.lang && v.lang.toLowerCase().startsWith('pt'));
+        const list = ptVoices.length ? ptVoices : availableVoices;
+        voiceSelect.innerHTML = '';
+
+        const defaultOpt = document.createElement('option');
+        defaultOpt.value = '';
+        defaultOpt.textContent = 'Padrão do sistema (pt-BR)';
+        voiceSelect.appendChild(defaultOpt);
+
+        list.forEach(v => {
+          const opt = document.createElement('option');
+          opt.value = v.voiceURI;
+          opt.textContent = `${v.name} (${v.lang})`;
+          voiceSelect.appendChild(opt);
+        });
+
+        if (!state.selectedVoiceURI && ptVoices.length) {
+          const brVoice = ptVoices.find(v => v.lang.toLowerCase() === 'pt-br') || ptVoices[0];
+          state.selectedVoiceURI = brVoice.voiceURI;
+        }
+        voiceSelect.value = state.selectedVoiceURI || '';
+      }
+
+      if ('speechSynthesis' in window) {
+        loadVoices();
+        window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
+      }
+
+      function unlockSpeech() {
+        if (!('speechSynthesis' in window) || speechUnlocked) return;
+        try {
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+          }
+          const silent = new SpeechSynthesisUtterance(' ');
+          silent.lang = 'pt-BR';
+          silent.volume = 0;
+          silent.rate = 1;
+          window.speechSynthesis.speak(silent);
+          speechUnlocked = true;
+        } catch (err) {
+          console.warn('Erro ao desbloquear síntese de voz:', err);
+        }
+      }
+
+      function speakText(text) {
+        if (!state.voiceEnabled || !('speechSynthesis' in window)) return;
+        try {
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+          }
+          if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+            window.speechSynthesis.cancel();
+          }
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.lang = 'pt-BR';
+          utter.rate = state.voiceRate || 1.0;
+          if (state.selectedVoiceURI) {
+            const match = availableVoices.find(v => v.voiceURI === state.selectedVoiceURI);
+            if (match) utter.voice = match;
+          }
+          utter.onstart = () => musicEngine.duck(true);
+          utter.onend = () => {
+            musicEngine.duck(false);
+            window._currentUtterance = null;
+          };
+          utter.onerror = () => {
+            musicEngine.duck(false);
+            window._currentUtterance = null;
+          };
+          window._currentUtterance = utter;
+          window.speechSynthesis.speak(utter);
+        } catch (err) {
+          musicEngine.duck(false);
+          console.warn('Erro ao falar:', err);
+        }
+      }
+
+      function speakBall(num) {
+        const meta = getLetterMeta(num);
+        const cantada = CANTADAS[num] || '';
+        speakText(`Letra ${meta.letter}, número ${num}. ${cantada}`);
+      }
+
+      // ===== 6. TABULEIRO E SORTEIO =====
+      function initPool() {
+        state.drawn = [];
+        state.drawnSet = new Set();
+        state.remaining = [];
+        for (let i = 1; i <= 75; i++) state.remaining.push(i);
+        state.lastBall = null;
+      }
+
+      function renderBoard() {
+        const cols = {
+          B: document.getElementById('col-B'),
+          I: document.getElementById('col-I'),
+          N: document.getElementById('col-N'),
+          G: document.getElementById('col-G'),
+          O: document.getElementById('col-O')
+        };
+        Object.values(cols).forEach(el => { el.innerHTML = ''; });
+
+        for (let n = 1; n <= 75; n++) {
+          const meta = getLetterMeta(n);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'board-ball';
+          btn.textContent = n;
+          if (state.drawnSet.has(n)) {
+            btn.classList.add(`drawn-${meta.letter}`);
+          }
+          if (state.lastBall === n) {
+            btn.classList.add('last-drawn');
+          }
+          btn.addEventListener('click', () => {
+            unlockAudio();
+            updateCurrentDisplay(n, false);
+            speakBall(n);
+          });
+          cols[meta.letter].appendChild(btn);
+        }
       }
 
       function updateCurrentDisplay(num, animate = true) {
